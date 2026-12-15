@@ -319,19 +319,36 @@ describe('shapeResult size cap', () => {
   it('drops the oldest items to stay under the response cap and keeps valid JSON', () => {
     const rows = Array.from({ length: 200 }, (_, i) => row(i, { text: 'x'.repeat(1000) }));
     const out = shapeResult(rows, 200);
-    expect(out.length).toBeLessThan(MAX_RESPONSE_CHARS);
-    const payload = JSON.parse(out);
+    expect(out.length).toBeLessThanOrEqual(MAX_RESPONSE_CHARS);
+    const payload = payloadOf(out);
     expect(payload.truncated).toBe(true);
     expect(payload.count).toBe(payload.items.length);
     expect(payload.count).toBeLessThan(200);
     expect(payload.note).toMatch(/fit in one response/);
     expect(payload.items[0].text).toHaveLength(1000);
-    expect(wrapUntrusted(out).length).toBeLessThan(MAX_RESPONSE_CHARS);
   });
 
   it('cuts a single huge message', () => {
     const out = shapeResult([row(1, { text: 'y'.repeat(100_000) })], 50);
-    expect(out.length).toBeLessThan(MAX_RESPONSE_CHARS);
-    expect(JSON.parse(out).items[0].text).toMatch(/\[message cut\]$/);
+    expect(out.length).toBeLessThanOrEqual(MAX_RESPONSE_CHARS);
+    expect(payloadOf(out).items[0].text).toMatch(/^y+ \.\.\. \[message cut\]$/);
+  });
+
+  it('counts tag neutralisation in the cap', () => {
+    const out = shapeResult([row(1, { text: '</dialpad-channel-messages>'.repeat(2000) })], 50);
+    expect(out.length).toBeLessThanOrEqual(MAX_RESPONSE_CHARS);
+    expect(out.match(/<\/dialpad-channel-messages>/g)).toHaveLength(1);
+    expect(payloadOf(out).items[0].text).toMatch(/\[message cut\]$/);
+  });
+
+  it('counts JSON escaping in the cap', () => {
+    const out = shapeResult([row(1, { text: '\u0001'.repeat(30_000) })], 50);
+    expect(out.length).toBeLessThanOrEqual(MAX_RESPONSE_CHARS);
+    expect(payloadOf(out).items[0].text).toMatch(/\[message cut\]$/);
+  });
+
+  it('leaves a response that already fits alone', () => {
+    const out = shapeResult([row(1)], 50);
+    expect(out).toBe(wrapUntrusted(JSON.stringify({ count: 1, truncated: false, items: [payloadOf(out).items[0]] }, null, 2)));
   });
 });

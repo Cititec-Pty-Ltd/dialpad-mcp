@@ -292,42 +292,58 @@ export function toItem(r: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-/** Room left for the tag and note inside MAX_RESPONSE_CHARS. */
-const PAYLOAD_BUDGET = MAX_RESPONSE_CHARS - 1000;
-
-/** Builds the result JSON. Drops the oldest items (keeping valid JSON) if it would be too large. */
+/**
+ * Builds the final, wrapped response text. The size cap is checked on the
+ * complete text (after JSON escaping and tag neutralisation): the oldest items
+ * are dropped first, keeping valid JSON, and a single remaining message that is
+ * still too large is shortened until the whole response fits.
+ */
 export function shapeResult(rows: Record<string, unknown>[], limit: number): string {
   const items = rows.slice(0, limit).map(toItem);
   let truncated = rows.length > limit;
   let cutForSize = false;
   const render = () =>
-    JSON.stringify(
-      {
-        count: items.length,
-        truncated,
-        ...(truncated
-          ? {
-              note: cutForSize
-                ? 'More messages matched than fit in one response. Narrow the filters (channel, sender, since/until) or lower limit.'
-                : 'More messages matched than the limit. Narrow the filters or move until back to the oldest sent_at shown.',
-            }
-          : {}),
-        items,
-      },
-      null,
-      2
+    wrapUntrusted(
+      JSON.stringify(
+        {
+          count: items.length,
+          truncated,
+          ...(truncated
+            ? {
+                note: cutForSize
+                  ? 'More messages matched than fit in one response. Narrow the filters (channel, sender, since/until) or lower limit.'
+                  : 'More messages matched than the limit. Narrow the filters or move until back to the oldest sent_at shown.',
+              }
+            : {}),
+          items,
+        },
+        null,
+        2
+      )
     );
+  const fits = (text: string) => text.length <= MAX_RESPONSE_CHARS;
   let out = render();
-  while (out.length > PAYLOAD_BUDGET && items.length > 1) {
+  while (!fits(out) && items.length > 1) {
     items.pop();
     truncated = true;
     cutForSize = true;
     out = render();
   }
-  if (out.length > PAYLOAD_BUDGET && items.length === 1) {
-    const text = String(items[0].text ?? '');
-    items[0].text = `${text.slice(0, Math.floor(PAYLOAD_BUDGET / 2))} ... [message cut]`;
-    out = render();
+  if (!fits(out) && items.length === 1) {
+    // Longest prefix of the message text whose wrapped response fits (binary search on the raw length).
+    const full = String(items[0].text ?? '');
+    const withPrefix = (n: number) => {
+      items[0].text = `${full.slice(0, n)} ... [message cut]`;
+      return render();
+    };
+    let lo = 0;
+    let hi = full.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(withPrefix(mid))) lo = mid;
+      else hi = mid - 1;
+    }
+    out = withPrefix(lo);
   }
   return out;
 }
@@ -352,7 +368,7 @@ export async function searchChannelMessages(
   try {
     await client.connect();
     const { rows } = await client.query(buildChannelQuery(q));
-    return { content: [{ type: 'text', text: wrapUntrusted(shapeResult(rows, q.limit)) }] };
+    return { content: [{ type: 'text', text: shapeResult(rows, q.limit) }] };
   } catch (e) {
     const err = e as { code?: string; message?: string };
     // pg messages name the user and host at most; never the password.
