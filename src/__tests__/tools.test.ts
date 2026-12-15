@@ -74,6 +74,7 @@ describe('tool scope', () => {
         'dialpad_get_call_ai_recap',
         'dialpad_search_calls',
         'dialpad_search_contacts',
+        'dialpad_search_channel_messages',
         'dialpad_get_call_transcript',
         'dialpad_list_contacts',
         'dialpad_get_contact',

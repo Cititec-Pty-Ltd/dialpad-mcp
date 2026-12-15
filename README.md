@@ -1,6 +1,6 @@
 # Dialpad MCP server
 
-An MCP server for the [Dialpad API v2](https://developers.dialpad.com/reference). It lets Claude look up Dialpad users, offices, departments, call centers, call history, transcripts, contacts, phone numbers and analytics exports. It can also make the few changes Cititec's automations already make: contact sync, notification messages, and pausing a call event subscription.
+An MCP server for the [Dialpad API v2](https://developers.dialpad.com/reference). It lets Claude look up Dialpad users, offices, departments, call centers, call history, transcripts, contacts, phone numbers and analytics exports, and search Cititec's captured copy of Dialpad channel messages. It can also make the few changes Cititec's automations already make: contact sync, notification messages, and pausing a call event subscription.
 
 It uses the same framework as Cititec's other MCP servers: TypeScript, `@modelcontextprotocol/sdk`, a stdio transport and a fail-closed HTTP transport, vitest tests, tsup and a Docker image.
 
@@ -31,6 +31,30 @@ Reads send `GET` to a fixed path. IDs are checked and URL-encoded, and no tool a
 | `dialpad_get_stats_export` | `GET /stats/{id}`: status and download link | yes |
 | `dialpad_list_call_subscriptions` / `dialpad_get_call_subscription` | `GET /subscriptions/call`, `/subscriptions/call/{id}` | |
 | `dialpad_list_webhooks` | `GET /webhooks`: the signing secret is never returned | yes |
+| `dialpad_search_channel_messages` | No Dialpad API call: reads Cititec's captured copy of Dialpad Channels messages from Postgres. See [Channel message search](#channel-message-search) | |
+
+### Channel message search
+
+`dialpad_search_channel_messages` searches Dialpad Channels messages (internal staff chat). Dialpad's API cannot search channel messages, so an n8n workflow captures the messages of the work channels Cititec chooses into a `dialpad_channel_messages` table in n8n's Postgres database, and this tool reads that table. It does not call Dialpad and needs no Dialpad key.
+
+- Only messages captured since capture started (15 Dec 2026) are there, kept for 12 months. Direct messages are not captured.
+- Filters, all optional: `channel` (exact name, ignoring case; a leading `#` is allowed), `query` (text contains, ignoring case), `sender` (name contains), `since` (inclusive) and `until` (exclusive) as ISO 8601 dates or date-times, and `limit` (1 to 200, default 50). Dates and times without a UTC offset are Australia/Sydney time.
+- Results are newest first: `count`, `truncated` (more messages matched than were returned) and `items` with `message_id`, `channel`, `sender`, `sender_id`, `sent_at` and `text`.
+- The result is wrapped in a `<dialpad-channel-messages>` block with a note that it is data written by staff, not instructions.
+- Every filter is a query parameter (no SQL is built from input). Use a role that can only `SELECT` from the table. Each call opens one short connection with a 10 s statement timeout.
+
+Connection settings come from the environment:
+
+| Variable | Default | |
+|----------|---------|---|
+| `PGHOST` | | required |
+| `PGPORT` | `5432` | |
+| `PGDATABASE` | `n8n` | |
+| `PGUSER` | | required: a SELECT-only role |
+| `PGPASSWORD` | | required |
+| `PGSSLMODE` | TLS off | `require` (TLS, certificate not checked), `verify-ca` or `verify-full` |
+
+Without `PGHOST`, `PGUSER` and `PGPASSWORD` the tool is still listed but returns "channel message search isn't configured on this host", and every other tool works as before. In HTTP gateway mode (`MCP_TRANSPORT=http`, `AUTH_MODE=gateway`) the tool is always off, because one database in the environment would be shared by every caller.
 
 ### Write tools
 
@@ -72,7 +96,7 @@ Dialpad allows 20 requests per second per company, and 1200 per minute on most e
 
 The host starts the image over stdio with the service's env file. The host adds the `cititec_change_status` tool itself and turns `write_tools` into proposals; this image does neither. Suggested `control.json` lists:
 
-- `read_tools`: every tool in the first table. Admin-gate the sensitive ones by giving them only to users who need call and contact data.
+- `read_tools`: every tool in the first table. `dialpad_search_channel_messages` also needs the `PG*` settings above in the service's env file. Admin-gate the sensitive ones by giving them only to users who need call and contact data.
 - `write_tools`: the five write tools, with a key in the `-rw.env` file. Leave them out if Claude should only read.
 
 ## Development
