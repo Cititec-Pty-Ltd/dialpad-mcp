@@ -3,13 +3,14 @@ import { getCredentials, request } from '../client.js';
 import { DialpadRateLimitError } from '../types.js';
 import type { DialpadPage, HttpMethod } from '../types.js';
 import type { CallToolResult } from './types.js';
-import { InputError, errorResult, requireCredentials, textResult, toE164, toEpochMs, toId } from './shared.js';
+import { InputError, errorResult, requireCredentials, textResult, toE164, toEpochMs, toId, toPathId } from './shared.js';
 
 /**
  * Every tool is a row in a table: a fixed method and path, and typed
  * parameters that go into the path, the query string or the JSON body.
  * No tool takes a free-form path, and IDs are validated and URL-encoded
- * before they reach the path.
+ * before they reach the path: a text value used in the path must pass
+ * toPathId, so it is always exactly one path segment.
  */
 
 export type ParamType =
@@ -200,7 +201,10 @@ export function buildRequest(
     if (p.in === 'local') continue;
     const apiName = p.apiName ?? key;
     if (p.in === 'path') {
-      path = path.replace(`{${key}}`, encodeURIComponent(String(value)));
+      // Numeric IDs, 'me' and E.164 numbers are already fixed shapes. Any other
+      // text is checked here, for every tool, before it becomes a path segment.
+      const segment = p.type === 'string' ? toPathId(value, key) : String(value);
+      path = path.replace(`{${key}}`, () => encodeURIComponent(segment));
     } else if (p.in === 'query') {
       if (LIST_TYPES.includes(p.type)) throw new Error(`List parameter ${key} cannot be sent in the query`);
       query[apiName] = value;

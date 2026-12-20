@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- HTTP transport: a request line or Host header that cannot be parsed is answered with 400 (the path is now parsed against a fixed base, not the Host header), and any failure while handling a request is answered with 500. Before, either could end the process.
+- Text IDs used in a request path (`id` of `dialpad_get_contact`, `dialpad_update_contact`, `dialpad_delete_contact` and `dialpad_get_stats_export`) must be letters, digits and `_ - : .` only, and not `.` or `..`. Numeric, shared and local contact IDs work as before; anything else is refused before a request is sent.
 - New read tool `dialpad_search_channel_messages`: searches Dialpad Channels messages (internal staff chat) that an n8n workflow captures into Postgres, by channel, text, sender and time, newest first (`limit` 1 to 200, default 50, with `truncated`). It does not call the Dialpad API. Connection settings come from `PGHOST`, `PGPORT` (5432), `PGDATABASE` (`n8n`), `PGUSER`, `PGPASSWORD` and `PGSSLMODE`; without them the tool returns an error and the rest of the server is unaffected. Queries are parameterised with a 10 s statement timeout, and the result is wrapped as data, not instructions. Adds the `pg` dependency.
 - `dialpad_search_calls` stops itself before the MCP host's 60 s tool-call limit and returns what it found. Listing calls stops at about 40 s (about 20 s when `search_recaps` is set, leaving time for recaps), and recap reads stop before 40 s in total. The result then has `time_limited: true` and a note with how far back the listing got. Before, a wide date range ran past the host limit and returned nothing.
 - New read tools for finding calls. Dialpad's API has no text search over calls, transcripts or AI recaps, so:

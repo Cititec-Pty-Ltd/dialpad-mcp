@@ -41,6 +41,24 @@ export function toId(value: unknown, key: string, options: { allowMe?: boolean }
   return s.trim();
 }
 
+const PATH_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
+const ONLY_DOTS = /^\.+$/;
+
+/**
+ * A non-numeric Dialpad ID that becomes one URL path segment (a contact ID such as
+ * 5630343623409664 or shared_contact_pool_Company:5630343623409664_abc123, or a stats
+ * request_id). Letters, digits and _ - : . only, so the value cannot add, remove or
+ * change a path segment: no separators, no percent signs, and never "." or "..",
+ * which encodeURIComponent leaves as they are.
+ */
+export function toPathId(value: unknown, key: string): string {
+  const s = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+  if (typeof s !== 'string' || !PATH_ID.test(s.trim()) || ONLY_DOTS.test(s.trim())) {
+    throw new InputError(`${key} is not a valid Dialpad ID (letters, digits, _ - : . only, up to 200 characters)`);
+  }
+  return s.trim();
+}
+
 /** A phone number in E.164 format, e.g. +61299999999. */
 export function toE164(value: unknown, key: string): string {
   if (typeof value !== 'string' || !E164.test(value.trim())) {

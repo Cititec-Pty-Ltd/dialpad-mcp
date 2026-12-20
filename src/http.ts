@@ -1,4 +1,4 @@
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './server.js';
 import { runWithCredentials } from './client.js';
@@ -117,8 +117,18 @@ export async function startHttpTransport(): Promise<Server> {
   }
   const isGatewayMode = process.env.AUTH_MODE === 'gateway';
 
-  const httpServer = createHttpServer(async (req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // Only the path is used, so parse against a fixed base rather than the
+    // client-supplied Host header. A target that still cannot be parsed
+    // (e.g. "//") answers 400 and never throws out of the listener.
+    let url: URL;
+    try {
+      url = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Bad request' }));
+      return;
+    }
 
     // /health is container LIVENESS, not credential-readiness. In gateway
     // mode, credentials arrive per-request via X-Dialpad-Api-Key, not at
@@ -201,6 +211,27 @@ export async function startHttpTransport(): Promise<Server> {
     }
 
     await handle();
+  };
+
+  // The listener never rejects: an unhandled rejection would end the process.
+  // Any failure while handling a request is logged (message only) and answered
+  // with 500, or the socket is closed when the response has already started.
+  const httpServer = createHttpServer((req, res) => {
+    handleRequest(req, res).catch((error: unknown) => {
+      logger.error('HTTP request failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      try {
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Internal server error' }));
+      } catch {
+        res.destroy();
+      }
+    });
   });
 
   await new Promise<void>((resolve, reject) => {
