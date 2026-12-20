@@ -163,7 +163,9 @@ describe('input checks', () => {
 
   it('URL-encodes path IDs and rejects non-numeric IDs', () => {
     expect(() => buildRequest(spec('dialpad_get_call'), { id: '../users' })).toThrow(/numeric/);
-    expect(buildRequest(spec('dialpad_get_contact'), { id: 'a/b?c' }).path).toBe('/contacts/a%2Fb%3Fc');
+    expect(buildRequest(spec('dialpad_get_contact'), { id: 'shared_contact_pool_Company:123_abc' }).path).toBe(
+      '/contacts/shared_contact_pool_Company%3A123_abc'
+    );
     expect(buildRequest(spec('dialpad_get_number'), { number: '+61299999999' }).path).toBe('/numbers/%2B61299999999');
   });
 
@@ -215,6 +217,79 @@ describe('input checks', () => {
       call_states: ['connected', 'hangup'],
     });
     expect(() => buildRequest(s, { id: '1', call_states: ['connected', 'everything'] })).toThrow(/must be one of/);
+  });
+
+  const TEXT_ID_TOOLS: Array<[string, Record<string, unknown>]> = [
+    ['dialpad_get_contact', {}],
+    ['dialpad_update_contact', { job_title: 'Engineer' }],
+    ['dialpad_delete_contact', {}],
+    ['dialpad_get_stats_export', {}],
+  ];
+
+  it('checks every text parameter that goes into a path', () => {
+    const checked = ALL_SPECS.filter((s) => Object.values(s.params).some((p) => p.in === 'path' && p.type === 'string'));
+    expect(checked.map((s) => s.name).sort()).toEqual(TEXT_ID_TOOLS.map(([name]) => name).sort());
+  });
+
+  it('accepts numeric, shared and local contact IDs', () => {
+    const ids = [
+      '5630343623409664',
+      'abc123',
+      'shared_contact_pool_Company:5630343623409664_abc123',
+      'local_contact_pool_User:5630343623409664_AbC-123.x',
+      'a'.repeat(200),
+    ];
+    for (const [name, extra] of TEXT_ID_TOOLS.slice(0, 3)) {
+      for (const id of ids) {
+        const { path } = buildRequest(spec(name), { id, ...extra });
+        expect(path, `${name} ${id}`).toBe(`/contacts/${id.replace(/:/g, '%3A')}`);
+        expect(path.split('/')).toHaveLength(3);
+      }
+    }
+    expect(buildRequest(spec('dialpad_delete_contact'), { id: ' abc123 ' }).path).toBe('/contacts/abc123');
+  });
+
+  it('refuses text IDs that are not exactly one path segment', () => {
+    const bad = [
+      '.',
+      '..',
+      '...',
+      ' .. ',
+      '../users',
+      'a/b',
+      'a\\b',
+      'a?b=c',
+      'a#b',
+      'a%2Fb',
+      '%2e%2e',
+      'a b',
+      'a\nb',
+      'a\u0000b',
+      'a;b',
+      'caf\u00e9',
+      'a'.repeat(201),
+    ];
+    for (const [name, extra] of TEXT_ID_TOOLS) {
+      for (const id of bad) {
+        expect(() => buildRequest(spec(name), { id, ...extra }), `${name} ${JSON.stringify(id)}`).toThrow(
+          /not a valid Dialpad ID|longer than/
+        );
+      }
+      expect(() => buildRequest(spec(name), { id: '', ...extra }), name).toThrow(/id is required/);
+      expect(() => buildRequest(spec(name), { id: '   ', ...extra }), name).toThrow(/id is required/);
+      expect(() => buildRequest(spec(name), { id: 5, ...extra }), name).toThrow(/must be text/);
+    }
+  });
+
+  it('sends no request when a contact ID is refused', async () => {
+    for (const name of ['dialpad_get_contact', 'dialpad_update_contact', 'dialpad_delete_contact']) {
+      for (const id of ['.', '..', '../users', 'a/b']) {
+        const result = await call(name, { id, ...(name === 'dialpad_update_contact' ? { job_title: 'Engineer' } : {}) });
+        expect(result.isError, `${name} ${id}`).toBe(true);
+        expect(textOf(result)).toContain('not a valid Dialpad ID');
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('takes the stats export request_id as a string', () => {

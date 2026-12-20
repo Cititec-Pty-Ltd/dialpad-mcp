@@ -206,7 +206,8 @@ export async function searchCalls(
     const toRead = unmatchedConnected.slice(0, maxRecaps);
     for (const c of toRead) {
       const id = c.call_id ?? c.id;
-      if (id === undefined || id === null) continue;
+      // The ID comes from Dialpad's own call list. Skip an empty or dot-only value, which would not be one path segment.
+      if (id === undefined || id === null || /^\.*$/.test(String(id).trim())) continue;
       const gap = recapReads > 0 ? RECAP_GAP_MS : 0;
       if (elapsed() + gap + REQUEST_RESERVE_MS > TIME_BUDGET_MS) {
         notes.push('Stopped reading AI recaps at the time limit.');
