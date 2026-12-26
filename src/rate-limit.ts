@@ -55,6 +55,23 @@ export function retryDelayMs(attempt: number, retryAfterMs: number | undefined):
   return retryAfterMs;
 }
 
+/** Path segments that are fixed parts of the API, safe to log as they are. */
+const STATIC_PATH_SEGMENTS = new Set([
+  'call', 'ai_recap', 'callcenters', 'status', 'company', 'contacts', 'search', 'departments',
+  'numbers', 'offices', 'sms', 'stats', 'subscriptions', 'transcripts', 'users', 'webhooks',
+]);
+
+/**
+ * A request label ("GET /path") for logging: any query string is dropped and every segment that is
+ * not a known fixed one (a record ID) becomes '{param}', so identifiers do not reach the logs.
+ * A new endpoint missing from the list above is only logged less precisely.
+ */
+export function routeTemplate(label: string): string {
+  return (label.split(/[?#]/, 1)[0] ?? '').replace(/\/([^/\s]+)/g, (whole, segment: string) =>
+    STATIC_PATH_SEGMENTS.has(segment) ? whole : '/{param}'
+  );
+}
+
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -80,8 +97,15 @@ export async function fetchWithRateLimitRetry(
     if (!retryable) return res;
     const delay = retryDelayMs(attempt, retryAfterMs);
     if (delay === undefined) return res;
-    logger.warn('Dialpad asked us to slow down; retrying', { status: res.status, path: label, delayMs: delay });
-    await res.body?.cancel().catch(() => undefined);
+    logger.warn('Dialpad asked us to slow down; retrying', { status: res.status, path: routeTemplate(label), delayMs: delay });
+    // Releasing the unread body is best-effort: a failure must not stop the
+    // retry, but it is recorded (status and error name only, never the body).
+    await res.body?.cancel().catch((error: unknown) => {
+      logger.debug('Could not cancel the rate-limited response body; retrying anyway', {
+        status: res.status,
+        error: error instanceof Error ? error.name : typeof error,
+      });
+    });
     await sleep(delay);
     res = await fetch(url, makeInit());
   }
