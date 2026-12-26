@@ -1,6 +1,7 @@
 import { CURSOR_PARAM, FULL_PARAM, shapePage } from './spec.js';
 import type { ParamSpec, ToolSpec } from './spec.js';
 import { InputError, pick } from './shared.js';
+import { searchContacts } from './contacts.js';
 import { DEFAULT_MAX_CALLS, DEFAULT_RECAP_READS, MAX_CALLS_LIMIT, MAX_RECAP_READS, searchCalls } from './search.js';
 
 // Read tools. Each one sends GET to a fixed /api/v2 path, except
@@ -414,7 +415,8 @@ export const READ_SPECS: ToolSpec[] = [
     name: 'dialpad_search_contacts',
     description:
       "Search Dialpad contacts (local, shared and lead) by name, phone or email. name matches the start of each word, so 'intouch' finds " +
-      "'InTouch Health'. phone must be the full E.164 number; email the full address. Use the contact's phones with dialpad_search_calls." +
+      "'InTouch Health'. phone must be the full E.164 number; email the full address. Use the contact's phones with dialpad_search_calls. " +
+      'If Dialpad refuses the search for this API key, a name is looked up in the contact list instead (a note says so); phone and email then cannot be searched.' +
       PII_NOTE,
     kind: 'read',
     method: 'GET',
@@ -433,7 +435,7 @@ export const READ_SPECS: ToolSpec[] = [
         throw new InputError('Give name, phone or email');
       }
     },
-    shape: shapePage((c) => pick(c, CONTACT_FIELDS)),
+    run: (first, args, get) => searchContacts(first, args, get, shapePage((c) => pick(c, CONTACT_FIELDS))),
   },
   {
     name: 'dialpad_list_contacts',
