@@ -47,6 +47,17 @@ export function parseJsonKeepingBigIds(text: string): unknown {
   return JSON.parse(quoted);
 }
 
+/** The message in a Dialpad JSON error body, at most 300 characters; '' when there is none. */
+async function errorDetail(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: { message?: string } | string; message?: string };
+    const error = typeof body?.error === 'string' ? body.error : body?.error?.message;
+    return String(error ?? body?.message ?? '').slice(0, 300);
+  } catch {
+    return ''; // no JSON body
+  }
+}
+
 /** Wait reported for a 429 without Retry-After. */
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
@@ -75,12 +86,14 @@ export async function request<T>(
 
   // Paths are logged without the query string: call-history filters and
   // phone numbers stay out of the logs.
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) throw new DialpadAuthError(`Dialpad rejected the API key (HTTP 401): ${method} ${path}`, 401);
+  if (res.status === 403) {
+    // Dialpad's own reason is the only clue to which right or scope is missing.
+    const reason = await errorDetail(res);
+    const hint = path.startsWith('/numbers') ? '; number tools need a company admin key' : '';
     throw new DialpadAuthError(
-      res.status === 401
-        ? `Dialpad rejected the API key (HTTP 401): ${method} ${path}`
-        : `The Dialpad API key is not allowed to do this (HTTP 403; number tools need a company admin key): ${method} ${path}`,
-      res.status
+      `The Dialpad API key is not allowed to do this (HTTP 403${hint}): ${method} ${path}${reason ? ` - Dialpad says: ${reason}` : ''}`,
+      403
     );
   }
   if (res.status === 429) {
@@ -92,17 +105,11 @@ export async function request<T>(
     );
   }
   if (!res.ok) {
-    let detail = '';
-    try {
-      const body = (await res.json()) as { error?: { message?: string }; message?: string };
-      detail = body?.error?.message ?? body?.message ?? '';
-    } catch {
-      // no JSON body
-    }
+    const detail = await errorDetail(res);
     // A 503 that still carries Retry-After keeps the requested wait.
     const wait = res.status === 503 ? retryAfterSecondsOf(res) : undefined;
     throw new DialpadApiError(
-      `Dialpad ${method} ${path} failed: HTTP ${res.status}${detail ? ` - ${String(detail).slice(0, 300)}` : ''}` +
+      `Dialpad ${method} ${path} failed: HTTP ${res.status}${detail ? ` - ${detail}` : ''}` +
         (wait !== undefined ? `. Try again in ${wait} s.` : ''),
       res.status
     );

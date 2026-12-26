@@ -521,6 +521,13 @@ describe('errors', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('gives Dialpad\'s reason for a 403, and the admin key hint only for number tools', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'missing scope' } }, 403));
+    const text = textOf(await call('dialpad_get_company'));
+    expect(text).toMatch(/not allowed to do this \(HTTP 403\): GET \/company - Dialpad says: missing scope/);
+    expect(text).not.toMatch(/admin key/);
+  });
+
   it('includes the Dialpad error message but not the query string', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'bad cursor' } }, 400));
     const text = textOf(await call('dialpad_list_calls', { started_after: 1773532800000 }));
@@ -538,6 +545,37 @@ describe('errors', () => {
 
   it('rejects unknown tools', async () => {
     expect((await call('dialpad_run_anything')).isError).toBe(true);
+  });
+});
+
+describe('contact search when Dialpad refuses it for the key', () => {
+  it('answers a search by name from the contact list, with a note', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 403));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [{ id: 'c1', display_name: 'Acme Reception' }], cursor: 'next' }));
+    const out = JSON.parse(textOf(await call('dialpad_search_contacts', { name: 'acme', limit: 5 })));
+    const { url } = lastRequest();
+    expect(url.pathname).toBe('/api/v2/contacts');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ name: 'acme', include_local: 'true', limit: '5' });
+    expect(out).toMatchObject({ count: 1, next_cursor: 'next' });
+    expect(out.note).toMatch(/refused the contact search.*More results/);
+  });
+
+  it('reports the refusal for phone or email, without listing contacts', async () => {
+    for (const args of [{ phone: '+61390000001' }, { name: 'acme', email: 'someone@example.com' }]) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(jsonResponse({}, 403));
+      const r = await call('dialpad_search_contacts', args);
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toMatch(/HTTP 403.*by name alone/);
+      expect(textOf(r)).not.toMatch(/90000001|example\.com/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('does not fall back on other errors', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 500));
+    expect((await call('dialpad_search_contacts', { name: 'acme' })).isError).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
