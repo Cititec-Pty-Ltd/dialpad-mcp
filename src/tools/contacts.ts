@@ -1,11 +1,11 @@
 import { DialpadAuthError } from '../types.js';
 
 const REFUSED_NOTE =
-  "Dialpad refused the contact search for this API key (HTTP 403), so this is the contact list filtered by name. It covers shared and users' local contacts, not leads.";
+  "Dialpad refused the contact search for this API key (HTTP 403), so this is the contact list filtered by name. It covers shared contacts only, not users' local contacts or leads.";
 
 /**
  * Contact search, with a fallback. Dialpad can refuse GET /contacts/search (HTTP 403) for a key that may
- * read GET /contacts. That list filters by name only, so a search by name alone is answered from it, with a
+ * read GET /contacts. That list filters by name only (and not with include_local, which Dialpad answers with HTTP 400), so a search by name alone is answered from it, with a
  * note; a search by phone or email reports the refusal and says what still works.
  */
 export async function searchContacts(
@@ -25,7 +25,7 @@ export async function searchContacts(
         403
       );
     }
-    const page = shape(await get<unknown>('/contacts', { name, include_local: true, limit, cursor }), args) as Record<string, unknown>;
+    const page = shape(await get<unknown>('/contacts', { name, limit, cursor }), args) as Record<string, unknown>;
     return { ...page, note: page.note ? `${REFUSED_NOTE} ${String(page.note)}` : REFUSED_NOTE };
   }
 }

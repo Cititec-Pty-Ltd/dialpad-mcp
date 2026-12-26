@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `dialpad_search_contacts`: a search by name works again when Dialpad refuses the contact search for the key. The fallback asked the contact list for local contacts too, which Dialpad does not allow with a name (HTTP 400); it now covers shared contacts only and says so.
 - Rate-limit retry: the "asked us to slow down" log line shows the call without record IDs, and a failure to release the unread response is logged instead of ignored.
 
 - HTTP transport: a request line or Host header that cannot be parsed is answered with 400 (the path is now parsed against a fixed base, not the Host header), and any failure while handling a request is answered with 500. Before, either could end the process.

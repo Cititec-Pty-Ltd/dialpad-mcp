@@ -555,9 +555,9 @@ describe('contact search when Dialpad refuses it for the key', () => {
     const out = JSON.parse(textOf(await call('dialpad_search_contacts', { name: 'acme', limit: 5 })));
     const { url } = lastRequest();
     expect(url.pathname).toBe('/api/v2/contacts');
-    expect(Object.fromEntries(url.searchParams)).toEqual({ name: 'acme', include_local: 'true', limit: '5' });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ name: 'acme', limit: '5' });
     expect(out).toMatchObject({ count: 1, next_cursor: 'next' });
-    expect(out.note).toMatch(/refused the contact search.*More results/);
+    expect(out.note).toMatch(/refused the contact search.*shared contacts only.*More results/);
   });
 
   it('reports the refusal for phone or email, without listing contacts', async () => {
